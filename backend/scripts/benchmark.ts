@@ -6,6 +6,7 @@ import { CsvProcessorService } from '../src/application/services/csv-processor.s
 import { loadEnv } from '../src/config/env';
 import { runMigrations } from '../src/infrastructure/database/migrator';
 import { createDatabasePool } from '../src/infrastructure/database/pool';
+import { PostgresTransactionManager } from '../src/infrastructure/database/transaction-manager';
 import { PostgresCustomerRepository } from '../src/infrastructure/repositories/postgres-customer.repository';
 import { PostgresImportErrorRepository } from '../src/infrastructure/repositories/postgres-error.repository';
 import { PostgresImportJobRepository } from '../src/infrastructure/repositories/postgres-job.repository';
@@ -37,6 +38,7 @@ async function main(): Promise<void> {
     env.CSV_CHUNK_SIZE,
     pino({ level: 'silent' }),
     false, // keep benchmark CSV file
+    new PostgresTransactionManager(pool),
   );
 
   let peakRssMb = 0;

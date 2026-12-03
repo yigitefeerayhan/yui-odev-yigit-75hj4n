@@ -32,6 +32,7 @@ export const openApiSpec = {
           successfulRows: { type: 'integer', example: 9400 },
           failedRows: { type: 'integer', example: 400 },
           duplicateRows: { type: 'integer', example: 200 },
+          progressPercent: { type: 'number', example: 100 },
           successRatePercent: { type: 'number', example: 94.0 },
           durationMs: { type: 'integer', nullable: true, example: 820 },
           errorSummary: { type: 'string', nullable: true },

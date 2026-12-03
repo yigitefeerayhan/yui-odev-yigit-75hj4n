@@ -4,7 +4,7 @@ CSV dosyalarıyla gelen müşteri kayıtlarını iş kurallarına göre doğrula
 
 ## Özellikler
 
-- **Streaming Dosya Yükleme & İşleme:** `busboy` ile diske akışlı yükleme, `fs.createReadStream` + `csv-parse` ile backpressure destekli satır satır okuma ve **2.500 satırlık chunk** işleme.
+- **Streaming Dosya Yükleme & İşleme:** `busboy` ile diske akışlı yükleme, virgül (`,`) ve Türkçe Excel noktalı virgül (`;`) ayırıcı otomatik algılama, `fs.createReadStream` + `csv-parse` ile backpressure destekli satır satır okuma ve **2.500 satırlık atomik ACID chunk** işleme.
 - **Kapsamlı İş Kuralları & Validasyon:** 8 zorunlu CSV alanı (`Customer ID`, `First Name`, `Last Name`, `National ID`, `Email`, `Phone`, `Birth Date`, `Created Date`), gerçek **T.C. Kimlik Numarası (mod 10) checksum algoritması**, e-posta/telefon normalizasyonu, katı takvim ve tarih sırası kontrolleri.
 - **Eşzamanlı Çoklu Dosya & Mükerrer Koruması:** PostgreSQL `FOR UPDATE SKIP LOCKED` tabanlı çoklu worker havuzu (`WORKER_CONCURRENCY=3`), `UNNEST ... ON CONFLICT DO NOTHING RETURNING` toplu aktarımı, deterministik sıralama + deadlock retry.
 - **İşlem Takibi (5 Durum):** `PENDING`, `PROCESSING`, `COMPLETED`, `PARTIALLY_COMPLETED`, `FAILED` durumları; toplam, işlenen, başarılı, hatalı, mükerrer sayaçları ve başlangıç/bitiş zamanları.
@@ -27,6 +27,8 @@ Servisler hazır olduğunda:
 - **Swagger API Dokümantasyonu:** http://localhost:3000/api/docs
 - **Health Check:** http://localhost:3000/api/v1/health
 - **Varsayılan Geliştirme API Anahtarı (`X-API-Key`):** `yui-dev-api-key-2026`
+
+> **Not:** Makinenizde yerel PostgreSQL zaten `5432` portunu kullanıyorsa `POSTGRES_PORT=5433 docker compose up --build -d` komutuyla port çakışması olmadan başlatabilirsiniz.
 
 Durdurmak için:
 ```bash

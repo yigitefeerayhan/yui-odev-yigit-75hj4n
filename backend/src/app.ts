@@ -10,6 +10,7 @@ import { CsvProcessorService } from './application/services/csv-processor.servic
 import { ImportApplicationService } from './application/services/import-application.service';
 import { BackgroundWorkerPool } from './application/worker/background-worker-pool';
 import { EnvConfig } from './config/env';
+import { PostgresTransactionManager } from './infrastructure/database/transaction-manager';
 import { PostgresCustomerRepository } from './infrastructure/repositories/postgres-customer.repository';
 import { PostgresImportErrorRepository } from './infrastructure/repositories/postgres-error.repository';
 import { PostgresImportJobRepository } from './infrastructure/repositories/postgres-job.repository';
@@ -32,6 +33,7 @@ export function createApplication(env: EnvConfig, pool: Pool, logger: Logger): A
   const customerRepo = new PostgresCustomerRepository(pool);
   const errorRepo = new PostgresImportErrorRepository(pool);
   const fileStorage = new LocalDiskFileStorage(env.UPLOAD_DIR);
+  const transactionManager = new PostgresTransactionManager(pool);
 
   const csvProcessor = new CsvProcessorService(
     jobRepo,
@@ -41,6 +43,7 @@ export function createApplication(env: EnvConfig, pool: Pool, logger: Logger): A
     env.CSV_CHUNK_SIZE,
     logger,
     true,
+    transactionManager,
   );
 
   const workerPool = new BackgroundWorkerPool(
@@ -102,6 +105,7 @@ export function createApplication(env: EnvConfig, pool: Pool, logger: Logger): A
         limit: env.RATE_LIMIT_MAX_REQUESTS,
         standardHeaders: 'draft-7',
         legacyHeaders: false,
+        skip: (req) => req.path === '/health',
         message: {
           error: {
             code: 'RATE_LIMIT_EXCEEDED',

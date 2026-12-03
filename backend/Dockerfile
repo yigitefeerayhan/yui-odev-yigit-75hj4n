@@ -6,6 +6,7 @@ COPY package*.json ./
 RUN npm ci
 
 COPY tsconfig.json ./
+COPY scripts/copy-assets.js ./scripts/copy-assets.js
 COPY src ./src
 RUN npm run build
 
@@ -19,7 +20,6 @@ COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
-COPY src/infrastructure/database/migrations ./dist/infrastructure/database/migrations
 
 RUN mkdir -p /app/uploads && chown -R node:node /app
 USER node

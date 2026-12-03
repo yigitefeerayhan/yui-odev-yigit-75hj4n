@@ -92,8 +92,9 @@ async function generateCsv(rowCount: number, outputPath: string, seedOffset: num
       // Created Date before Birth Date
       createdDate = '1950-01-01T10:00:00Z';
     } else if (mod === 41 || mod === 83 || mod === 97) {
-      // Intentional in-file duplicate of an earlier valid row
-      const dupTarget = Math.max(1, i - 25) + seedOffset;
+      // Intentional duplicate: mix of in-chunk (i-25) and cross-chunk (i-3000) duplicates
+      const lookback = mod === 97 && i > 3000 ? 3000 : 25;
+      const dupTarget = Math.max(1, i - lookback) + seedOffset;
       const dupFirst = FIRST_NAMES[dupTarget % FIRST_NAMES.length];
       const dupLast = LAST_NAMES[(dupTarget * 7) % LAST_NAMES.length];
       customerId = `CUST-${String(dupTarget).padStart(8, '0')}`;

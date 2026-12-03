@@ -51,6 +51,7 @@ describe('CsvProcessorService (Unit)', () => {
       list: vi.fn(),
       claimNextPendingJob: vi.fn(),
       recoverStaleJobs: vi.fn(),
+      setTotalRows: vi.fn().mockResolvedValue(undefined),
       updateProgress: vi.fn().mockResolvedValue(undefined),
       markCompleted: vi.fn().mockResolvedValue(undefined),
       markFailed: vi.fn().mockResolvedValue(undefined),
@@ -139,6 +140,7 @@ describe('CsvProcessorService (Unit)', () => {
       list: vi.fn(),
       claimNextPendingJob: vi.fn(),
       recoverStaleJobs: vi.fn(),
+      setTotalRows: vi.fn().mockResolvedValue(undefined),
       updateProgress: vi.fn(),
       markCompleted: vi.fn(),
       markFailed: vi.fn().mockResolvedValue(undefined),
@@ -180,5 +182,79 @@ describe('CsvProcessorService (Unit)', () => {
 
     expect(jobRepo.markFailed).toHaveBeenCalledTimes(1);
     expect(jobRepo.markCompleted).not.toHaveBeenCalled();
+  });
+
+  it('auto-detects semicolon delimiter (Turkish Excel CSV) and estimates total rows upfront', async () => {
+    const tckn1 = generateValidTckn(444_555_666);
+    const csvContent = [
+      'Customer ID;First Name;Last Name;National ID;Email;Phone;Birth Date;Created Date',
+      `SC-1;Murat;Öztürk;${tckn1};murat@test.com;05351112233;1989-08-14;2024-06-10T09:00:00Z`,
+    ].join('\n');
+
+    await fs.writeFile(path.join(tempDir, 'semi.csv'), csvContent, 'utf8');
+
+    const jobRepo: IImportJobRepository = {
+      create: vi.fn(),
+      findById: vi.fn(),
+      list: vi.fn(),
+      claimNextPendingJob: vi.fn(),
+      recoverStaleJobs: vi.fn(),
+      setTotalRows: vi.fn().mockResolvedValue(undefined),
+      updateProgress: vi.fn().mockResolvedValue(undefined),
+      markCompleted: vi.fn().mockResolvedValue(undefined),
+      markFailed: vi.fn().mockResolvedValue(undefined),
+      getDashboardStats: vi.fn(),
+    };
+
+    const customerRepo: ICustomerRepository = {
+      bulkInsertIgnoreConflicts: vi.fn().mockResolvedValue({
+        insertedCustomerIds: new Set(['SC-1']),
+      }),
+      findConflictsForKeys: vi.fn(),
+      list: vi.fn(),
+    };
+
+    const errorRepo: IImportErrorRepository = {
+      bulkInsert: vi.fn(),
+      listByJob: vi.fn(),
+      fetchBatchAfterId: vi.fn(),
+      getErrorBreakdownByJob: vi.fn(),
+    };
+
+    const processor = new CsvProcessorService(
+      jobRepo,
+      customerRepo,
+      errorRepo,
+      storage,
+      100,
+      logger,
+      true,
+    );
+
+    const job: ImportJob = {
+      id: '00000000-0000-0000-0000-000000000003',
+      originalFilename: 'semi.csv',
+      storedFilename: 'semi.csv',
+      fileSizeBytes: Buffer.byteLength(csvContent),
+      mimeType: 'text/csv',
+      status: ImportJobStatus.PROCESSING,
+      totalRows: 0,
+      processedRows: 0,
+      successfulRows: 0,
+      failedRows: 0,
+      duplicateRows: 0,
+      errorSummary: null,
+      workerId: 'w-1',
+      heartbeatAt: new Date(),
+      uploadedAt: new Date(),
+      startedAt: new Date(),
+      completedAt: null,
+      updatedAt: new Date(),
+    };
+
+    await processor.processJob(job);
+
+    expect(jobRepo.setTotalRows).toHaveBeenCalledWith(job.id, 1);
+    expect(jobRepo.markCompleted).toHaveBeenCalledWith(job.id, ImportJobStatus.COMPLETED, 1, null);
   });
 });

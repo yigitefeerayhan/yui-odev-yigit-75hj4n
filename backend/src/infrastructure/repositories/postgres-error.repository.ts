@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import {
   CreateImportErrorInput,
   ImportErrorRecord,
@@ -8,6 +8,7 @@ import {
   IImportErrorRepository,
   ListErrorsFilter,
   PaginatedResult,
+  TransactionContext,
 } from '../../domain/repositories/interfaces';
 
 interface ImportErrorDbRow {
@@ -37,10 +38,12 @@ function mapErrorRow(row: ImportErrorDbRow): ImportErrorRecord {
 export class PostgresImportErrorRepository implements IImportErrorRepository {
   constructor(private readonly pool: Pool) {}
 
-  async bulkInsert(errors: CreateImportErrorInput[]): Promise<void> {
+  async bulkInsert(errors: CreateImportErrorInput[], tx?: TransactionContext): Promise<void> {
     if (errors.length === 0) {
       return;
     }
+
+    const executor = (tx as PoolClient | undefined) ?? this.pool;
 
     const jobIds: string[] = new Array(errors.length);
     const rowNumbers: number[] = new Array(errors.length);
@@ -59,7 +62,7 @@ export class PostgresImportErrorRepository implements IImportErrorRepository {
       rawDataList[i] = e.rawData ? JSON.stringify(e.rawData) : null;
     }
 
-    await this.pool.query(
+    await executor.query(
       `
       INSERT INTO import_errors (
         job_id,

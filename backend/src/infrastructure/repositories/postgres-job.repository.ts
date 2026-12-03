@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import {
   CreateImportJobInput,
   ImportJob,
@@ -10,6 +10,7 @@ import {
   IImportJobRepository,
   ListJobsFilter,
   PaginatedResult,
+  TransactionContext,
 } from '../../domain/repositories/interfaces';
 
 interface ImportJobRow {
@@ -194,8 +195,24 @@ export class PostgresImportJobRepository implements IImportJobRepository {
     return result.rowCount ?? 0;
   }
 
-  async updateProgress(jobId: string, delta: JobProgressDelta): Promise<void> {
+  async setTotalRows(jobId: string, totalRows: number): Promise<void> {
     await this.pool.query(
+      `
+      UPDATE import_jobs
+      SET total_rows = $2, updated_at = NOW()
+      WHERE id = $1
+      `,
+      [jobId, totalRows],
+    );
+  }
+
+  async updateProgress(
+    jobId: string,
+    delta: JobProgressDelta,
+    tx?: TransactionContext,
+  ): Promise<void> {
+    const executor = (tx as PoolClient | undefined) ?? this.pool;
+    await executor.query(
       `
       UPDATE import_jobs
       SET

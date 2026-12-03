@@ -3,8 +3,22 @@ import path from 'path';
 import { Pool } from 'pg';
 import { Logger } from 'pino';
 
+function resolveMigrationsDir(): string {
+  const localDir = path.resolve(__dirname, 'migrations');
+  if (fs.existsSync(localDir)) {
+    return localDir;
+  }
+
+  const fallbackDir = path.resolve(process.cwd(), 'src/infrastructure/database/migrations');
+  if (fs.existsSync(fallbackDir)) {
+    return fallbackDir;
+  }
+
+  throw new Error(`Migrations directory not found at ${localDir} or ${fallbackDir}`);
+}
+
 export async function runMigrations(pool: Pool, logger?: Logger): Promise<string[]> {
-  const migrationsDir = path.resolve(__dirname, 'migrations');
+  const migrationsDir = resolveMigrationsDir();
   const client = await pool.connect();
   const appliedNow: string[] = [];
 

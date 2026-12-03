@@ -22,13 +22,13 @@ presentation  ──▶  application  ──▶  domain  ◀──  infrastructu
 
 ### 2.1. Uçtan Uca Streaming ve Backpressure
 1. **Yükleme (Upload):** `multer.memoryStorage` yerine `busboy` ile gelen `multipart/form-data` akışı doğrudan diske (`fs.createWriteStream`) yazılır. Dosya boyutu (`MAX_FILE_SIZE_MB`) akış sırasında denetlenir; sınır aşılırsa bağlantı kesilip kısmi dosya silinir.
-2. **Okuma ve İşleme:** `fs.createReadStream(..., { highWaterMark: 64KB })` → `csv-parse` → `for await (const record of parser)` döngüsü kullanılır. `async iterator` yapısı Node.js'in doğal **backpressure** mekanizmasını devreye sokar: 2.500 satırlık paket veritabanına yazılırken dosya okuması duraklar; böylece 1 milyon satırlık bir dosyada bile RAM tüketimi sabit kalır.
+2. **Okuma, Ayırıcı Tespiti ve İşleme:** İşlem başlangıcında 64KB akış ön taramasıyla hem CSV ayırıcısı (standart `,` veya Türkçe Excel `;`) otomatik algılanır hem de yaklaşık toplam satır sayısı hesaplanarak canlı `%` ilerleme (`progressPercent`) aktif edilir. Ardından `fs.createReadStream(..., { highWaterMark: 64KB })` → `csv-parse` → `for await (const record of parser)` döngüsü kullanılır. `async iterator` yapısı Node.js'in doğal **backpressure** mekanizmasını devreye sokar: 2.500 satırlık paket veritabanına yazılırken dosya okuması duraklar; böylece 1 milyon satırlık bir dosyada bile RAM tüketimi sabit kalır.
 3. **Hata Raporu Dışa Aktarımı:** `GET /api/v1/imports/:jobId/errors/export` ucu tüm hataları belleğe çekmek yerine `WHERE job_id = $1 AND id > $2 ORDER BY id ASC LIMIT 2000` **keyset pagination** ile paketler halinde doğrudan HTTP yanıt akışına (`res`) yazar. Excel uyumluluğu için UTF-8 BOM eklenir ve CSV formula injection (`=`, `+`, `-`, `@`) koruması uygulanır.
 
-### 2.2. Toplu Veritabanı Yazımı (`UNNEST` Bulk Insert)
+### 2.2. Atomik ACID Chunk Transaction & Toplu Yazım (`UNNEST`)
 - 1 milyon satır için satır başına tekil `INSERT` yerine PostgreSQL'in `SELECT * FROM UNNEST($1::varchar[], ...)` kalıbı kullanılır.
-- 2.500 satırlık bir paket tek bir network round-trip'te işlenir; aynı yaklaşım `import_errors` tablosuna toplu hata yazımında da uygulanır.
-- İlerleme sayaçları (`processed_rows`, `successful_rows`, `failed_rows`, `duplicate_rows`) ve `heartbeat_at` her satırda değil, **chunk başına 1 kez** atomik olarak güncellenir.
+- Her 2.500 satırlık paketin **tüm yazımları** (müşteri toplu ekleme, çakışma sorgusu, `import_errors` toplu yazımı ve `import_jobs` ilerleme/heartbeat güncellemesi) `PostgresTransactionManager` üzerinden **tek bir PostgreSQL `BEGIN ... COMMIT` transaction'ı** içinde atomik olarak yürütülür. Herhangi bir hata durumunda `ROLLBACK` yapılır; `40P01` (deadlock) veya `40001` hatalarında kontrollü üstel geri çekilme (exponential backoff) ile yeniden denenir.
+- İlerleme sayaçları (`processed_rows`, `successful_rows`, `failed_rows`, `duplicate_rows`) ve `heartbeat_at` her satırda değil, **chunk başına 1 kez** güncellenir.
 
 ---
 

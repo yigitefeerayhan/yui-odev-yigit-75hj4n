@@ -11,6 +11,12 @@ import {
   JobProgressDelta,
 } from '../entities/import-job';
 
+export type TransactionContext = unknown;
+
+export interface ITransactionManager {
+  runInTransaction<T>(fn: (tx: TransactionContext) => Promise<T>): Promise<T>;
+}
+
 export interface PaginationParams {
   page: number;
   limit: number;
@@ -54,7 +60,8 @@ export interface IImportJobRepository {
   list(filter: ListJobsFilter): Promise<PaginatedResult<ImportJob>>;
   claimNextPendingJob(workerId: string): Promise<ImportJob | null>;
   recoverStaleJobs(timeoutMinutes: number): Promise<number>;
-  updateProgress(jobId: string, delta: JobProgressDelta): Promise<void>;
+  setTotalRows(jobId: string, totalRows: number): Promise<void>;
+  updateProgress(jobId: string, delta: JobProgressDelta, tx?: TransactionContext): Promise<void>;
   markCompleted(
     jobId: string,
     status: ImportJobStatusType,
@@ -74,17 +81,19 @@ export interface ICustomerRepository {
   bulkInsertIgnoreConflicts(
     jobId: string,
     rows: ValidatedCustomerRow[],
+    tx?: TransactionContext,
   ): Promise<BulkInsertResult>;
   findConflictsForKeys(
     customerIds: string[],
     nationalIds: string[],
     emails: string[],
+    tx?: TransactionContext,
   ): Promise<ExistingCustomerConflict[]>;
   list(filter: ListCustomersFilter): Promise<PaginatedResult<Customer>>;
 }
 
 export interface IImportErrorRepository {
-  bulkInsert(errors: CreateImportErrorInput[]): Promise<void>;
+  bulkInsert(errors: CreateImportErrorInput[], tx?: TransactionContext): Promise<void>;
   listByJob(jobId: string, filter: ListErrorsFilter): Promise<PaginatedResult<ImportErrorRecord>>;
   fetchBatchAfterId(
     jobId: string,

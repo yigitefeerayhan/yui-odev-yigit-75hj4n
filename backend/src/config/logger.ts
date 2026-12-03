@@ -1,7 +1,16 @@
 import pino, { Logger } from 'pino';
 
+function isPinoPrettyAvailable(): boolean {
+  try {
+    require.resolve('pino-pretty');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createLogger(level: string = 'info', nodeEnv: string = 'development'): Logger {
-  const usePretty = nodeEnv === 'development';
+  const usePretty = nodeEnv === 'development' && isPinoPrettyAvailable();
 
   return pino({
     level: nodeEnv === 'test' ? 'silent' : level,

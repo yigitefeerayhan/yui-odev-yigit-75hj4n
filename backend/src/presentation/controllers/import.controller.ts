@@ -18,7 +18,10 @@ import { streamErrorReportAsCsv } from '../../infrastructure/csv/csv-error-expor
 
 const ALLOWED_MIME_TYPES = new Set([
   'text/csv',
+  'text/x-csv',
+  'text/comma-separated-values',
   'application/csv',
+  'application/x-csv',
   'application/vnd.ms-excel',
   'text/plain',
   'application/octet-stream',

@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, PoolClient } from 'pg';
 import { Customer, ValidatedCustomerRow } from '../../domain/entities/customer';
 import {
   BulkInsertResult,
@@ -6,6 +6,7 @@ import {
   ICustomerRepository,
   ListCustomersFilter,
   PaginatedResult,
+  TransactionContext,
 } from '../../domain/repositories/interfaces';
 
 interface CustomerDbRow {
@@ -64,16 +65,19 @@ export class PostgresCustomerRepository implements ICustomerRepository {
   /**
    * Bulk-inserts a validated chunk using PostgreSQL UNNEST + ON CONFLICT DO NOTHING.
    * Rows are sorted deterministically by customerId to reduce unique-index lock contention
-   * when multiple files are processed concurrently, with bounded deadlock retries.
+   * when multiple files are processed concurrently.
    */
   async bulkInsertIgnoreConflicts(
     jobId: string,
     rows: ValidatedCustomerRow[],
+    tx?: TransactionContext,
   ): Promise<BulkInsertResult> {
     if (rows.length === 0) {
       return { insertedCustomerIds: new Set<string>() };
     }
 
+    const executor = (tx as PoolClient | undefined) ?? this.pool;
+    const isExternalTx = Boolean(tx);
     const sorted = [...rows].sort((a, b) => a.customerId.localeCompare(b.customerId));
 
     const customerIds: string[] = new Array(sorted.length);
@@ -102,7 +106,7 @@ export class PostgresCustomerRepository implements ICustomerRepository {
     let attempt = 0;
     while (true) {
       try {
-        const result = await this.pool.query<{ customer_id: string }>(
+        const result = await executor.query<{ customer_id: string }>(
           `
           INSERT INTO customers (
             customer_id,
@@ -149,6 +153,9 @@ export class PostgresCustomerRepository implements ICustomerRepository {
 
         return { insertedCustomerIds };
       } catch (err) {
+        if (isExternalTx) {
+          throw err;
+        }
         attempt += 1;
         if (isRetryablePgError(err) && attempt <= MAX_DEADLOCK_RETRIES) {
           await sleep(50 * attempt * attempt);
@@ -163,12 +170,14 @@ export class PostgresCustomerRepository implements ICustomerRepository {
     customerIds: string[],
     nationalIds: string[],
     emails: string[],
+    tx?: TransactionContext,
   ): Promise<ExistingCustomerConflict[]> {
     if (customerIds.length === 0 && nationalIds.length === 0 && emails.length === 0) {
       return [];
     }
 
-    const result = await this.pool.query<{
+    const executor = (tx as PoolClient | undefined) ?? this.pool;
+    const result = await executor.query<{
       customer_id: string;
       national_id: string;
       email: string;

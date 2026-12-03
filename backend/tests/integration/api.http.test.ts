@@ -120,6 +120,11 @@ class InMemoryStore implements IImportJobRepository, ICustomerRepository, IImpor
     return 0;
   }
 
+  async setTotalRows(jobId: string, totalRows: number): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (job) job.totalRows = totalRows;
+  }
+
   async updateProgress(jobId: string, delta: JobProgressDelta): Promise<void> {
     const job = this.jobs.get(jobId);
     if (!job) return;
@@ -367,6 +372,14 @@ describe('HTTP REST API & Worker Flow (In-Memory E2E)', () => {
       .set('X-API-Key', API_KEY)
       .attach('file', Buffer.from('hello'), { filename: 'notes.txt', contentType: 'text/plain' });
     expect(wrongTypeRes.status).toBe(415);
+
+    const oversizedBuffer = Buffer.alloc(1024 * 1024 + 512, 'a');
+    const tooLargeRes = await request(app)
+      .post('/api/v1/imports')
+      .set('X-API-Key', API_KEY)
+      .attach('file', oversizedBuffer, { filename: 'huge.csv', contentType: 'text/csv' });
+    expect(tooLargeRes.status).toBe(413);
+    expect(tooLargeRes.body.error.code).toBe('PAYLOAD_TOO_LARGE');
   });
 
   it('uploads CSV, processes asynchronously, exposes stats, errors, CSV export, and customers', async () => {

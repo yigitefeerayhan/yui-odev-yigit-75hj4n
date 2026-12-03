@@ -14,7 +14,7 @@ const envSchema = z.object({
   API_KEY: z.string().min(8).default('yui-dev-api-key-2026'),
   CORS_ORIGIN: z.string().default('*'),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
-  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(600),
 
   DATABASE_URL: z
     .string()

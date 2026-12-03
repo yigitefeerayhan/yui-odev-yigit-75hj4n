@@ -54,6 +54,7 @@ export interface ImportJobSummary {
   successfulRows: number;
   failedRows: number;
   duplicateRows: number;
+  progressPercent: number;
   successRatePercent: number;
   durationMs: number | null;
   errorSummary: string | null;
@@ -85,6 +86,16 @@ export function toImportJobSummary(job: ImportJob): ImportJobSummary {
   const successRatePercent =
     denominator > 0 ? Number(((job.successfulRows / denominator) * 100).toFixed(2)) : 0;
 
+  let progressPercent = 0;
+  if (
+    job.status === ImportJobStatus.COMPLETED ||
+    job.status === ImportJobStatus.PARTIALLY_COMPLETED
+  ) {
+    progressPercent = 100;
+  } else if (job.totalRows > 0) {
+    progressPercent = Math.min(100, Number(((job.processedRows / job.totalRows) * 100).toFixed(1)));
+  }
+
   let durationMs: number | null = null;
   if (job.startedAt && job.completedAt) {
     durationMs = Math.max(0, job.completedAt.getTime() - job.startedAt.getTime());
@@ -102,6 +113,7 @@ export function toImportJobSummary(job: ImportJob): ImportJobSummary {
     successfulRows: job.successfulRows,
     failedRows: job.failedRows,
     duplicateRows: job.duplicateRows,
+    progressPercent,
     successRatePercent,
     durationMs,
     errorSummary: job.errorSummary,

@@ -9,6 +9,8 @@ import {
   IFileStorage,
   IImportErrorRepository,
   IImportJobRepository,
+  ITransactionManager,
+  TransactionContext,
 } from '../../domain/repositories/interfaces';
 import {
   CanonicalColumnKey,
@@ -40,6 +42,57 @@ function createEmptyChunk(): ChunkBuffer {
   };
 }
 
+/**
+ * Lightweight 64KB streaming pre-scan to detect CSV delimiter (',' vs ';' for Turkish Excel)
+ * and estimate data row count so live progress percentage is visible during PROCESSING.
+ */
+async function inspectCsvFileMetadata(
+  filePath: string,
+): Promise<{ delimiter: ',' | ';'; estimatedDataRows: number }> {
+  return new Promise((resolve, reject) => {
+    const stream = fs.createReadStream(filePath, { highWaterMark: 64 * 1024 });
+    let firstLine = '';
+    let firstLineDone = false;
+    let newlineCount = 0;
+    let totalBytes = 0;
+    let lastByte = 0;
+
+    stream.on('data', (chunk: string | Buffer) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (buf.length === 0) return;
+
+      totalBytes += buf.length;
+      lastByte = buf[buf.length - 1];
+
+      for (let i = 0; i < buf.length; i++) {
+        if (buf[i] === 0x0a) {
+          newlineCount += 1;
+          if (!firstLineDone) {
+            firstLine += buf.subarray(0, i).toString('utf8');
+            firstLineDone = true;
+          }
+        }
+      }
+
+      if (!firstLineDone && firstLine.length < 2048) {
+        firstLine += buf.toString('utf8', 0, Math.min(buf.length, 2048 - firstLine.length));
+      }
+    });
+
+    stream.on('error', reject);
+    stream.on('end', () => {
+      const commaCount = (firstLine.match(/,/g) ?? []).length;
+      const semicolonCount = (firstLine.match(/;/g) ?? []).length;
+      const delimiter: ',' | ';' = semicolonCount > commaCount ? ';' : ',';
+
+      const totalLines = totalBytes === 0 ? 0 : newlineCount + (lastByte === 0x0a ? 0 : 1);
+      const estimatedDataRows = Math.max(0, totalLines - 1);
+
+      resolve({ delimiter, estimatedDataRows });
+    });
+  });
+}
+
 export class CsvProcessorService {
   constructor(
     private readonly jobRepo: IImportJobRepository,
@@ -49,6 +102,7 @@ export class CsvProcessorService {
     private readonly chunkSize: number,
     private readonly logger: Logger,
     private readonly cleanupAfterProcess: boolean = true,
+    private readonly transactionManager?: ITransactionManager,
   ) {}
 
   async processJob(job: ImportJob): Promise<void> {
@@ -68,6 +122,11 @@ export class CsvProcessorService {
     try {
       await fs.promises.access(filePath, fs.constants.R_OK);
 
+      const { delimiter, estimatedDataRows } = await inspectCsvFileMetadata(filePath);
+      if (estimatedDataRows > 0) {
+        await this.jobRepo.setTotalRows(job.id, estimatedDataRows);
+      }
+
       const readStream = fs.createReadStream(filePath, {
         encoding: 'utf8',
         highWaterMark: 64 * 1024, // 64KB bounded read buffer
@@ -76,6 +135,7 @@ export class CsvProcessorService {
       const parser = readStream.pipe(
         parse({
           bom: true,
+          delimiter,
           relax_column_count: true,
           relax_quotes: true,
           skip_empty_lines: true,
@@ -212,6 +272,7 @@ export class CsvProcessorService {
         {
           jobId: job.id,
           status: finalStatus,
+          delimiter,
           totalRows,
           totalSuccessful,
           totalFailed,
@@ -243,79 +304,94 @@ export class CsvProcessorService {
     jobId: string,
     chunk: ChunkBuffer,
   ): Promise<{ successful: number; failed: number; duplicates: number }> {
-    let insertedCount = 0;
-    let dbDuplicateCount = 0;
+    const executeFlush = async (tx?: TransactionContext) => {
+      let insertedCount = 0;
+      let dbDuplicateCount = 0;
+      const errorsToPersist: CreateImportErrorInput[] = [...chunk.errors];
 
-    if (chunk.validRows.length > 0) {
-      const { insertedCustomerIds } = await this.customerRepo.bulkInsertIgnoreConflicts(
-        jobId,
-        chunk.validRows,
-      );
-
-      insertedCount = insertedCustomerIds.size;
-
-      if (insertedCount < chunk.validRows.length) {
-        const rejectedRows = chunk.validRows.filter(
-          (row) => !insertedCustomerIds.has(row.customerId),
-        );
-        dbDuplicateCount = rejectedRows.length;
-
-        const existingConflicts = await this.customerRepo.findConflictsForKeys(
-          rejectedRows.map((r) => r.customerId),
-          rejectedRows.map((r) => r.nationalId),
-          rejectedRows.map((r) => r.email),
+      if (chunk.validRows.length > 0) {
+        const { insertedCustomerIds } = await this.customerRepo.bulkInsertIgnoreConflicts(
+          jobId,
+          chunk.validRows,
+          tx,
         );
 
-        const existingCustomerIds = new Set(existingConflicts.map((c) => c.customerId));
-        const existingNationalIds = new Set(existingConflicts.map((c) => c.nationalId));
-        const existingEmails = new Set(existingConflicts.map((c) => c.email));
+        insertedCount = insertedCustomerIds.size;
 
-        for (const rejected of rejectedRows) {
-          const matchedFields: string[] = [];
-          if (existingCustomerIds.has(rejected.customerId)) {
-            matchedFields.push('Customer ID');
-          }
-          if (existingNationalIds.has(rejected.nationalId)) {
-            matchedFields.push('T.C. Kimlik Numarası');
-          }
-          if (existingEmails.has(rejected.email)) {
-            matchedFields.push('E-posta');
-          }
+        if (insertedCount < chunk.validRows.length) {
+          const rejectedRows = chunk.validRows.filter(
+            (row) => !insertedCustomerIds.has(row.customerId),
+          );
+          dbDuplicateCount = rejectedRows.length;
 
-          const detail =
-            matchedFields.length > 0
-              ? `Sistemde zaten mevcut (${matchedFields.join(', ')}).`
-              : 'Eşzamanlı veya önceki bir kayıtla benzersizlik çakışması oluştu.';
+          const existingConflicts = await this.customerRepo.findConflictsForKeys(
+            rejectedRows.map((r) => r.customerId),
+            rejectedRows.map((r) => r.nationalId),
+            rejectedRows.map((r) => r.email),
+            tx,
+          );
 
-          chunk.errors.push({
-            jobId,
-            rowNumber: rejected.rowNumber,
-            errorType: ImportErrorType.DUPLICATE,
-            errorCode: 'DUPLICATE_IN_DATABASE',
-            errorMessage: `Mükerrer müşteri kaydı: ${detail}`,
-            rawData: rejected.rawData,
-          });
+          const existingCustomerIds = new Set(existingConflicts.map((c) => c.customerId));
+          const existingNationalIds = new Set(existingConflicts.map((c) => c.nationalId));
+          const existingEmails = new Set(existingConflicts.map((c) => c.email));
+
+          for (const rejected of rejectedRows) {
+            const matchedFields: string[] = [];
+            if (existingCustomerIds.has(rejected.customerId)) {
+              matchedFields.push('Customer ID');
+            }
+            if (existingNationalIds.has(rejected.nationalId)) {
+              matchedFields.push('T.C. Kimlik Numarası');
+            }
+            if (existingEmails.has(rejected.email)) {
+              matchedFields.push('E-posta');
+            }
+
+            const detail =
+              matchedFields.length > 0
+                ? `Sistemde zaten mevcut (${matchedFields.join(', ')}).`
+                : 'Eşzamanlı veya önceki bir kayıtla benzersizlik çakışması oluştu.';
+
+            errorsToPersist.push({
+              jobId,
+              rowNumber: rejected.rowNumber,
+              errorType: ImportErrorType.DUPLICATE,
+              errorCode: 'DUPLICATE_IN_DATABASE',
+              errorMessage: `Mükerrer müşteri kaydı: ${detail}`,
+              rawData: rejected.rawData,
+            });
+          }
         }
       }
-    }
 
-    if (chunk.errors.length > 0) {
-      await this.errorRepo.bulkInsert(chunk.errors);
-    }
+      if (errorsToPersist.length > 0) {
+        await this.errorRepo.bulkInsert(errorsToPersist, tx);
+      }
 
-    const totalDuplicatesInChunk = chunk.inChunkDuplicateCount + dbDuplicateCount;
+      const totalDuplicatesInChunk = chunk.inChunkDuplicateCount + dbDuplicateCount;
 
-    await this.jobRepo.updateProgress(jobId, {
-      processedDelta: chunk.processedCount,
-      successfulDelta: insertedCount,
-      failedDelta: chunk.validationErrorCount,
-      duplicateDelta: totalDuplicatesInChunk,
-    });
+      await this.jobRepo.updateProgress(
+        jobId,
+        {
+          processedDelta: chunk.processedCount,
+          successfulDelta: insertedCount,
+          failedDelta: chunk.validationErrorCount,
+          duplicateDelta: totalDuplicatesInChunk,
+        },
+        tx,
+      );
 
-    return {
-      successful: insertedCount,
-      failed: chunk.validationErrorCount,
-      duplicates: totalDuplicatesInChunk,
+      return {
+        successful: insertedCount,
+        failed: chunk.validationErrorCount,
+        duplicates: totalDuplicatesInChunk,
+      };
     };
+
+    if (this.transactionManager) {
+      return this.transactionManager.runInTransaction((tx) => executeFlush(tx));
+    }
+
+    return executeFlush();
   }
 }
