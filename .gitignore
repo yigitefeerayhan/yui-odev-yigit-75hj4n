@@ -1,0 +1,31 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+build/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Runtime uploads & temporary files
+uploads/
+tmp/
+*.log
+
+# Large generated benchmark CSVs (keep committed 10k sample)
+sample-data/*100k*.csv
+sample-data/*1m*.csv
+sample-data/*benchmark*.csv
+
+# Coverage & test artifacts
+coverage/
+.vitest/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
