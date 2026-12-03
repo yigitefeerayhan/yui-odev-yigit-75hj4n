@@ -15,6 +15,10 @@ export function createLogger(level: string = 'info', nodeEnv: string = 'developm
   return pino({
     level: nodeEnv === 'test' ? 'silent' : level,
     base: { service: 'yui-customer-import-api' },
+    redact: {
+      paths: ['req.headers["x-api-key"]', 'req.headers.authorization'],
+      censor: '[Redacted]',
+    },
     timestamp: pino.stdTimeFunctions.isoTime,
     ...(usePretty
       ? {

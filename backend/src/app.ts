@@ -67,6 +67,7 @@ export function createApplication(env: EnvConfig, pool: Pool, logger: Logger): A
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
   app.use(correlationIdMiddleware);
   app.use(
