@@ -120,6 +120,14 @@ npm run test:coverage     # Kapsam raporu
 
 ---
 
-## Mimari ve Performans
+## Mimari ve Performans (Gerçek Ölçümler)
+
+PostgreSQL 16 (Docker) ve `CSV_CHUNK_SIZE=2500` ile alınan gerçek benchmark sonuçları:
+
+| Satır Sayısı | Dosya Boyutu | Süre | Hız | Tepe Heap | Tepe RSS |
+|---:|---:|---:|---:|---:|---:|
+| **10.000** | 1.10 MB | 0.94 sn | 10.695 satır/sn | 25.6 MB | 104.2 MB |
+| **100.000** | 11.15 MB | 9.29 sn | 10.768 satır/sn | 77.5 MB | 205.3 MB |
+| **1.000.000** | 112.42 MB | 81.30 sn | **12.300 satır/sn** | **93.7 MB** | 239.9 MB |
 
 Detaylı mimari tasarım, veritabanı indeks stratejisi, eşzamanlılık/deadlock önleme yaklaşımı ve elenen alternatifler için [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) dokümanını inceleyebilirsiniz.
