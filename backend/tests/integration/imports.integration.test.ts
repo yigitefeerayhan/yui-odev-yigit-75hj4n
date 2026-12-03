@@ -1,0 +1,216 @@
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
+import { Pool } from 'pg';
+import pino from 'pino';
+import request from 'supertest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { AppContext, createApplication } from '../../src/app';
+import { loadEnv } from '../../src/config/env';
+import { generateValidTckn } from '../../src/domain/validators/tckn-validator';
+import { runMigrations } from '../../src/infrastructure/database/migrator';
+import { createDatabasePool } from '../../src/infrastructure/database/pool';
+
+const TEST_DB_URL =
+  process.env.TEST_DATABASE_URL ??
+  process.env.DATABASE_URL ??
+  'postgresql://postgres:postgres@localhost:5432/yui_customer_import';
+
+const API_KEY = 'test-integration-api-key';
+
+async function isDatabaseReachable(connectionString: string): Promise<boolean> {
+  const probe = new Pool({ connectionString, connectionTimeoutMillis: 2500 });
+  try {
+    await probe.query('SELECT 1');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await probe.end().catch(() => undefined);
+  }
+}
+
+async function waitForJobTerminalStatus(
+  app: AppContext['app'],
+  jobId: string,
+  timeoutMs: number = 15_000,
+) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const res = await request(app).get(`/api/v1/imports/${jobId}`).set('X-API-Key', API_KEY);
+    if (res.status === 200) {
+      const status = res.body.data.status;
+      if (status === 'COMPLETED' || status === 'PARTIALLY_COMPLETED' || status === 'FAILED') {
+        return res.body.data;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for job ${jobId} to complete`);
+}
+
+const dbAvailable = await isDatabaseReachable(TEST_DB_URL);
+
+describe.skipIf(!dbAvailable)('Customer CSV Import API (Integration)', () => {
+  let pool: Pool;
+  let ctx: AppContext;
+  let uploadDir: string;
+
+  beforeAll(async () => {
+    uploadDir = await fs.mkdtemp(path.join(os.tmpdir(), 'yui-int-uploads-'));
+    pool = createDatabasePool(TEST_DB_URL, 10);
+    await runMigrations(pool);
+
+    const env = loadEnv({
+      NODE_ENV: 'test',
+      API_KEY,
+      DATABASE_URL: TEST_DB_URL,
+      UPLOAD_DIR: uploadDir,
+      CSV_CHUNK_SIZE: 100,
+      WORKER_CONCURRENCY: 3,
+      WORKER_POLL_INTERVAL_MS: 100,
+    });
+
+    ctx = createApplication(env, pool, pino({ level: 'silent' }));
+    await ctx.workerPool.start();
+  });
+
+  beforeEach(async () => {
+    await pool.query('TRUNCATE TABLE import_errors, customers, import_jobs RESTART IDENTITY CASCADE');
+  });
+
+  afterAll(async () => {
+    await ctx.workerPool.stop();
+    await pool.end();
+    await fs.rm(uploadDir, { recursive: true, force: true });
+  });
+
+  it('rejects requests without a valid X-API-Key header', async () => {
+    const res = await request(ctx.app).get('/api/v1/imports');
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('rejects non-CSV uploads with 415 Unsupported Media Type', async () => {
+    const res = await request(ctx.app)
+      .post('/api/v1/imports')
+      .set('X-API-Key', API_KEY)
+      .attach('file', Buffer.from('{"hello":"world"}'), {
+        filename: 'data.json',
+        contentType: 'application/json',
+      });
+
+    expect(res.status).toBe(415);
+    expect(res.body.error.code).toBe('UNSUPPORTED_MEDIA_TYPE');
+  });
+
+  it('processes a mixed CSV end-to-end, stores errors, and streams CSV error export', async () => {
+    const t1 = generateValidTckn(500_000_001);
+    const t2 = generateValidTckn(500_000_002);
+
+    const csv = [
+      'Customer ID,First Name,Last Name,National ID,Email,Phone,Birth Date,Created Date',
+      `INT-1,Ahmet,Yılmaz,${t1},ahmet@yui.test,+905321000001,1990-05-10,2024-01-10T09:00:00Z`,
+      `INT-2,Mehmet,Kaya,${t2},mehmet@yui.test,0532 100 00 02,1988-09-20,2024-02-15T11:30:00Z`,
+      `INT-1,Ahmet,Yılmaz,${t1},ahmet@yui.test,+905321000001,1990-05-10,2024-01-10T09:00:00Z`, // duplicate
+      `INT-3,Elif,Demir,99999999999,bad-email,+905321000003,1995-02-30,2024-03-01T12:00:00Z`, // invalid
+    ].join('\n');
+
+    const uploadRes = await request(ctx.app)
+      .post('/api/v1/imports')
+      .set('X-API-Key', API_KEY)
+      .attach('file', Buffer.from(csv, 'utf8'), {
+        filename: 'mixed_customers.csv',
+        contentType: 'text/csv',
+      });
+
+    expect(uploadRes.status).toBe(202);
+    const jobId = uploadRes.body.data.id as string;
+
+    const finalJob = await waitForJobTerminalStatus(ctx.app, jobId);
+    expect(finalJob.status).toBe('PARTIALLY_COMPLETED');
+    expect(finalJob.totalRows).toBe(4);
+    expect(finalJob.processedRows).toBe(4);
+    expect(finalJob.successfulRows).toBe(2);
+    expect(finalJob.failedRows).toBe(1);
+    expect(finalJob.duplicateRows).toBe(1);
+    expect(finalJob.errorBreakdown.length).toBeGreaterThanOrEqual(2);
+
+    const errorsRes = await request(ctx.app)
+      .get(`/api/v1/imports/${jobId}/errors`)
+      .set('X-API-Key', API_KEY);
+    expect(errorsRes.status).toBe(200);
+    expect(errorsRes.body.data.total).toBe(2);
+
+    const exportRes = await request(ctx.app)
+      .get(`/api/v1/imports/${jobId}/errors/export`)
+      .set('X-API-Key', API_KEY);
+    expect(exportRes.status).toBe(200);
+    expect(exportRes.headers['content-type']).toContain('text/csv');
+    expect(exportRes.text).toContain('Row Number,Error Type,Error Code');
+    expect(exportRes.text).toContain('DUPLICATE_IN_FILE');
+    expect(exportRes.text).toContain('MULTIPLE_VALIDATION_ERRORS');
+
+    const customersRes = await request(ctx.app)
+      .get(`/api/v1/customers?jobId=${jobId}`)
+      .set('X-API-Key', API_KEY);
+    expect(customersRes.status).toBe(200);
+    expect(customersRes.body.data.total).toBe(2);
+  });
+
+  it('handles concurrent multi-file uploads with overlapping customers without duplicates or race errors', async () => {
+    const header =
+      'Customer ID,First Name,Last Name,National ID,Email,Phone,Birth Date,Created Date';
+    const sharedRows: string[] = [];
+    const fileAOnly: string[] = [];
+    const fileBOnly: string[] = [];
+
+    for (let i = 1; i <= 50; i++) {
+      const t = generateValidTckn(600_000_000 + i);
+      sharedRows.push(
+        `SHARED-${i},Deniz,Yıldız,${t},shared.${i}@yui.test,+90533100${String(i).padStart(4, '0')},1991-04-12,2024-06-01T08:00:00Z`,
+      );
+    }
+    for (let i = 1; i <= 25; i++) {
+      const tA = generateValidTckn(610_000_000 + i);
+      fileAOnly.push(
+        `ONLYA-${i},Can,Aydın,${tA},onlya.${i}@yui.test,+90534100${String(i).padStart(4, '0')},1992-05-12,2024-06-01T08:00:00Z`,
+      );
+      const tB = generateValidTckn(620_000_000 + i);
+      fileBOnly.push(
+        `ONLYB-${i},Ece,Koç,${tB},onlyb.${i}@yui.test,+90535100${String(i).padStart(4, '0')},1993-06-12,2024-06-01T08:00:00Z`,
+      );
+    }
+
+    const csvA = [header, ...sharedRows, ...fileAOnly].join('\n');
+    const csvB = [header, ...sharedRows, ...fileBOnly].join('\n');
+
+    const [resA, resB] = await Promise.all([
+      request(ctx.app)
+        .post('/api/v1/imports')
+        .set('X-API-Key', API_KEY)
+        .attach('file', Buffer.from(csvA, 'utf8'), { filename: 'concurrent-a.csv', contentType: 'text/csv' }),
+      request(ctx.app)
+        .post('/api/v1/imports')
+        .set('X-API-Key', API_KEY)
+        .attach('file', Buffer.from(csvB, 'utf8'), { filename: 'concurrent-b.csv', contentType: 'text/csv' }),
+    ]);
+
+    expect(resA.status).toBe(202);
+    expect(resB.status).toBe(202);
+
+    const [jobA, jobB] = await Promise.all([
+      waitForJobTerminalStatus(ctx.app, resA.body.data.id),
+      waitForJobTerminalStatus(ctx.app, resB.body.data.id),
+    ]);
+
+    // Total unique customers across both files = 50 shared + 25 onlyA + 25 onlyB = 100
+    expect(jobA.successfulRows + jobB.successfulRows).toBe(100);
+    // Exactly 50 shared rows must be flagged as duplicates across the two concurrent jobs
+    expect(jobA.duplicateRows + jobB.duplicateRows).toBe(50);
+    expect(jobA.failedRows + jobB.failedRows).toBe(0);
+
+    const dbCount = await pool.query<{ total: string }>('SELECT COUNT(*)::text AS total FROM customers');
+    expect(Number(dbCount.rows[0].total)).toBe(100);
+  });
+});
