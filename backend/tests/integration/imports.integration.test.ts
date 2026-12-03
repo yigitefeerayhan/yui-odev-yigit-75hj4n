@@ -213,4 +213,42 @@ describe.skipIf(!dbAvailable)('Customer CSV Import API (Integration)', () => {
     const dbCount = await pool.query<{ total: string }>('SELECT COUNT(*)::text AS total FROM customers');
     expect(Number(dbCount.rows[0].total)).toBe(100);
   });
+
+  it('enforces database-level CHECK constraints (E.164 phone, lowercase email, TCKN format, date order)', async () => {
+    const jobId = '11111111-1111-4111-8111-111111111111';
+    await pool.query(
+      `INSERT INTO import_jobs (id, original_filename, stored_filename, file_size_bytes, mime_type, status)
+       VALUES ($1, 'check.csv', 'check.csv', 100, 'text/csv', 'COMPLETED')`,
+      [jobId],
+    );
+
+    const validTckn = generateValidTckn(888_777_666);
+
+    // Invalid phone (not E.164) must be rejected by PostgreSQL CHECK constraint (23514)
+    await expect(
+      pool.query(
+        `INSERT INTO customers (customer_id, first_name, last_name, national_id, email, phone, birth_date, created_date, source_job_id)
+         VALUES ('CHK-1', 'Ali', 'Veli', $1, 'ali@test.com', '0532 123 45 67', '1990-01-01', '2024-01-01T00:00:00Z', $2)`,
+        [validTckn, jobId],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+
+    // Non-lowercase email must be rejected
+    await expect(
+      pool.query(
+        `INSERT INTO customers (customer_id, first_name, last_name, national_id, email, phone, birth_date, created_date, source_job_id)
+         VALUES ('CHK-2', 'Ali', 'Veli', $1, 'ALI@TEST.COM', '+905321234567', '1990-01-01', '2024-01-01T00:00:00Z', $2)`,
+        [validTckn, jobId],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+
+    // created_date before birth_date must be rejected
+    await expect(
+      pool.query(
+        `INSERT INTO customers (customer_id, first_name, last_name, national_id, email, phone, birth_date, created_date, source_job_id)
+         VALUES ('CHK-3', 'Ali', 'Veli', $1, 'ali@test.com', '+905321234567', '2000-01-01', '1995-01-01T00:00:00Z', $2)`,
+        [validTckn, jobId],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
 });

@@ -148,36 +148,64 @@ function parseCreatedDate(value: string): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-function normalizeAndValidatePhone(rawPhone: string): string | null {
+export function normalizeAndValidatePhone(rawPhone: string): string | null {
   const trimmed = rawPhone.trim();
   if (!trimmed) {
     return null;
   }
 
-  // Allow digits, spaces, dashes, parentheses, and an optional leading +
-  if (!/^\+?[\d\s\-()]{10,24}$/.test(trimmed)) {
+  // Allow optional leading +, parentheses, spaces, dashes, dots (e.g. (+90) 532 123-45.67)
+  if (!/^\(?(\+|00)?[\d\s\-().]{9,25}$/.test(trimmed)) {
     return null;
   }
 
-  const hasPlus = trimmed.startsWith('+');
-  const digits = trimmed.replace(/\D/g, '');
-
-  if (digits.length < 10 || digits.length > 15) {
+  // Reject multiple '+' signs or '+' appearing after digits
+  const plusMatches = trimmed.match(/\+/g);
+  if (plusMatches && plusMatches.length > 1) {
+    return null;
+  }
+  if (plusMatches && !/^\(?\+/.test(trimmed)) {
     return null;
   }
 
-  // Normalize common Turkish formats to E.164 (+90XXXXXXXXXX)
-  if (!hasPlus && digits.length === 10 && digits.startsWith('5')) {
+  const hasExplicitInternational = /^\(?\+/.test(trimmed) || trimmed.startsWith('00');
+  let digits = trimmed.replace(/\D/g, '');
+
+  // Convert international '00' prefix (e.g. 00905321234567) to pure digits without 00
+  if (trimmed.startsWith('00') && digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+
+  // Reject obvious fake sequences like 0000000000 or 1111111111
+  if (/^(.)\1+$/.test(digits)) {
+    return null;
+  }
+
+  // Turkish 10-digit local without leading 0 (mobile 5xx or landline/special 2xx-8xx)
+  if (!hasExplicitInternational && digits.length === 10 && /^[2-9]\d{9}$/.test(digits)) {
     return `+90${digits}`;
   }
-  if (!hasPlus && digits.length === 11 && digits.startsWith('05')) {
+
+  // Turkish 11-digit local with leading 0 (e.g. 0532..., 0212..., 0312..., 0850...)
+  if (!hasExplicitInternational && digits.length === 11 && /^0[2-9]\d{9}$/.test(digits)) {
     return `+90${digits.slice(1)}`;
   }
-  if (digits.length === 12 && digits.startsWith('90')) {
+
+  // Turkish E.164 with country code 90 (with or without +, e.g. +90532..., 90532..., 0090532...)
+  if (digits.startsWith('90')) {
+    if (digits.length === 12 && /^90[2-9]\d{9}$/.test(digits)) {
+      return `+${digits}`;
+    }
+    // Common mistake: +90 0532... (13 digits with extra trunk 0) -> reject as malformed
+    return null;
+  }
+
+  // General international E.164 format (+CC + subscriber number, 10 to 15 total digits, non-zero start)
+  if (hasExplicitInternational && digits.length >= 10 && digits.length <= 15 && /^[1-9]/.test(digits)) {
     return `+${digits}`;
   }
 
-  return hasPlus ? `+${digits}` : digits;
+  return null;
 }
 
 export function validateCustomerRow(

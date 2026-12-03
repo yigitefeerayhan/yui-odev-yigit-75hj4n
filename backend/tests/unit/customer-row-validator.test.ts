@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { determineFinalJobStatus, ImportJobStatus } from '../../src/domain/entities/import-job';
 import {
+  normalizeAndValidatePhone,
   resolveCsvHeaderMapping,
   validateCustomerRow,
 } from '../../src/domain/validators/customer-row-validator';
@@ -132,5 +133,40 @@ describe('Final Job Status Determination', () => {
   it('returns FAILED when 0 rows succeed or file has 0 data rows', () => {
     expect(determineFinalJobStatus(100, 0, 100, 0)).toBe(ImportJobStatus.FAILED);
     expect(determineFinalJobStatus(0, 0, 0, 0)).toBe(ImportJobStatus.FAILED);
+  });
+});
+
+describe('Phone Normalization & Validation (E.164)', () => {
+  it('normalizes all common Turkish mobile and landline formats to E.164 (+90XXXXXXXXXX)', () => {
+    expect(normalizeAndValidatePhone('+905321234567')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('+90 532 123 45 67')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('(+90) 532-123-45-67')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('0090 532 123 45 67')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('905321234567')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('05321234567')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('0532 123 45 67')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('0(532) 123.45.67')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('5321234567')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('532 123 45 67')).toBe('+905321234567');
+    expect(normalizeAndValidatePhone('0212 345 67 89')).toBe('+902123456789');
+    expect(normalizeAndValidatePhone('0850 222 00 00')).toBe('+908502220000');
+  });
+
+  it('accepts valid international E.164 phone numbers', () => {
+    expect(normalizeAndValidatePhone('+44 7911 123456')).toBe('+447911123456');
+    expect(normalizeAndValidatePhone('+1 (415) 555-2671')).toBe('+14155552671');
+    expect(normalizeAndValidatePhone('0049 170 1234567')).toBe('+491701234567');
+  });
+
+  it('rejects malformed, short, fake repeated, or double-zero Turkish numbers', () => {
+    expect(normalizeAndValidatePhone('')).toBeNull();
+    expect(normalizeAndValidatePhone('12345')).toBeNull();
+    expect(normalizeAndValidatePhone('0000000000')).toBeNull();
+    expect(normalizeAndValidatePhone('5555555555')).toBeNull();
+    expect(normalizeAndValidatePhone('+9005321234567')).toBeNull(); // extra trunk 0 after +90
+    expect(normalizeAndValidatePhone('+90532123')).toBeNull(); // too short for TR
+    expect(normalizeAndValidatePhone('0532abc4567')).toBeNull();
+    expect(normalizeAndValidatePhone('++905321234567')).toBeNull();
+    expect(normalizeAndValidatePhone('01234567890')).toBeNull(); // invalid TR area code starting with 01
   });
 });
