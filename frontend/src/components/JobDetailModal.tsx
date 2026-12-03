@@ -20,6 +20,7 @@ interface JobDetailModalProps {
   apiKey: string;
   jobId: string;
   onClose: () => void;
+  onViewCustomers?: (jobId: string) => void;
 }
 
 function formatDuration(ms: number | null): string {
@@ -33,7 +34,7 @@ function formatDate(iso: string | null): string {
   return new Date(iso).toLocaleString('tr-TR');
 }
 
-export function JobDetailModal({ apiKey, jobId, onClose }: JobDetailModalProps) {
+export function JobDetailModal({ apiKey, jobId, onClose, onViewCustomers }: JobDetailModalProps) {
   const [detail, setDetail] = useState<ImportJobDetail | null>(null);
   const [errors, setErrors] = useState<PaginatedResult<ImportErrorRecord> | null>(null);
   const [errorTypeFilter, setErrorTypeFilter] = useState<ImportErrorType | ''>('');
@@ -132,6 +133,30 @@ export function JobDetailModal({ apiKey, jobId, onClose }: JobDetailModalProps) 
                   <span>{detail.errorSummary}</span>
                 </div>
               )}
+
+              {/* Live Progress Bar */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="font-medium text-slate-600">İşlem İlerlemesi</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    %{detail.progressPercent}
+                  </span>
+                </div>
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      detail.status === 'FAILED'
+                        ? 'bg-rose-500'
+                        : detail.status === 'PARTIALLY_COMPLETED'
+                          ? 'bg-amber-500'
+                          : detail.status === 'COMPLETED'
+                            ? 'bg-emerald-500'
+                            : 'bg-blue-500'
+                    }`}
+                    style={{ width: `${detail.progressPercent}%` }}
+                  />
+                </div>
+              </div>
 
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -234,16 +259,26 @@ export function JobDetailModal({ apiKey, jobId, onClose }: JobDetailModalProps) 
                     </select>
                   </div>
 
-                  {(errors?.total ?? 0) > 0 && (
-                    <button
-                      onClick={() => void handleExport()}
-                      disabled={downloading}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      {downloading ? 'İndiriliyor...' : 'Hata Raporunu CSV İndir'}
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {detail.successfulRows > 0 && onViewCustomers && (
+                      <button
+                        onClick={() => onViewCustomers(jobId)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                      >
+                        Aktarılan Müşterileri Gör ({detail.successfulRows.toLocaleString('tr-TR')})
+                      </button>
+                    )}
+                    {(errors?.total ?? 0) > 0 && (
+                      <button
+                        onClick={() => void handleExport()}
+                        disabled={downloading}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-60"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        {downloading ? 'İndiriliyor...' : 'Hata Raporunu CSV İndir'}
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {errors && errors.items.length > 0 ? (

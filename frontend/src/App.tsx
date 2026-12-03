@@ -56,10 +56,23 @@ export default function App() {
   const [jobsPage, setJobsPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<ImportJobStatus | ''>('');
   const [jobSearch, setJobSearch] = useState('');
+  const [debouncedJobSearch, setDebouncedJobSearch] = useState('');
 
   const [customersData, setCustomersData] = useState<PaginatedResult<CustomerRecord> | null>(null);
   const [customersPage, setCustomersPage] = useState(1);
   const [customerSearch, setCustomerSearch] = useState('');
+  const [debouncedCustomerSearch, setDebouncedCustomerSearch] = useState('');
+  const [customerJobFilter, setCustomerJobFilter] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedJobSearch(jobSearch), 250);
+    return () => clearTimeout(t);
+  }, [jobSearch]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedCustomerSearch(customerSearch), 250);
+    return () => clearTimeout(t);
+  }, [customerSearch]);
 
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -74,7 +87,7 @@ export default function App() {
           page: jobsPage,
           limit: 10,
           status: statusFilter,
-          search: jobSearch,
+          search: debouncedJobSearch,
         }),
       ]);
       setHealth(h);
@@ -85,14 +98,24 @@ export default function App() {
         const c = await fetchCustomers(apiKey, {
           page: customersPage,
           limit: 15,
-          search: customerSearch,
+          search: debouncedCustomerSearch,
+          jobId: customerJobFilter || undefined,
         });
         setCustomersData(c);
       }
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Veriler alınırken hata oluştu');
     }
-  }, [apiKey, jobsPage, statusFilter, jobSearch, activeTab, customersPage, customerSearch]);
+  }, [
+    apiKey,
+    jobsPage,
+    statusFilter,
+    debouncedJobSearch,
+    activeTab,
+    customersPage,
+    debouncedCustomerSearch,
+    customerJobFilter,
+  ]);
 
   useEffect(() => {
     void refreshAll();
@@ -357,8 +380,29 @@ export default function App() {
                             <StatusBadge status={job.status} />
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-slate-700">
-                            {job.processedRows.toLocaleString('tr-TR')}
-                            {job.totalRows > 0 && ` / ${job.totalRows.toLocaleString('tr-TR')}`}
+                            <div>
+                              {job.processedRows.toLocaleString('tr-TR')}
+                              {job.totalRows > 0 && ` / ${job.totalRows.toLocaleString('tr-TR')}`}
+                            </div>
+                            <div className="mt-1 flex items-center justify-end gap-1.5">
+                              <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className={`h-full rounded-full transition-all ${
+                                    job.status === 'FAILED'
+                                      ? 'bg-rose-500'
+                                      : job.status === 'PARTIALLY_COMPLETED'
+                                        ? 'bg-amber-500'
+                                        : job.status === 'COMPLETED'
+                                          ? 'bg-emerald-500'
+                                          : 'bg-blue-500'
+                                  }`}
+                                  style={{ width: `${job.progressPercent}%` }}
+                                />
+                              </div>
+                              <span className="text-[10px] text-slate-500">
+                                %{job.progressPercent}
+                              </span>
+                            </div>
                           </td>
                           <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-emerald-700">
                             {job.successfulRows.toLocaleString('tr-TR')}
@@ -427,7 +471,7 @@ export default function App() {
             </div>
           ) : (
             <div className="p-5">
-              <div className="mb-4 flex items-center gap-3">
+              <div className="mb-4 flex flex-wrap items-center gap-3">
                 <div className="relative flex-1 max-w-md">
                   <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
@@ -441,6 +485,20 @@ export default function App() {
                     className="w-full rounded-lg border border-slate-300 py-2 pl-9 pr-3 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
+                {customerJobFilter && (
+                  <span className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs text-indigo-800">
+                    İşlem Filtresi: <code className="font-mono">{customerJobFilter.slice(0, 8)}…</code>
+                    <button
+                      onClick={() => {
+                        setCustomerJobFilter('');
+                        setCustomersPage(1);
+                      }}
+                      className="font-bold hover:text-indigo-950"
+                    >
+                      ×
+                    </button>
+                  </span>
+                )}
               </div>
 
               <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -528,6 +586,12 @@ export default function App() {
           apiKey={apiKey}
           jobId={selectedJobId}
           onClose={() => setSelectedJobId(null)}
+          onViewCustomers={(jobId) => {
+            setSelectedJobId(null);
+            setCustomerJobFilter(jobId);
+            setCustomersPage(1);
+            setActiveTab('customers');
+          }}
         />
       )}
     </div>

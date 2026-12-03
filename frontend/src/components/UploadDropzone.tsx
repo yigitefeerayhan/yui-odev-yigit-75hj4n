@@ -4,6 +4,7 @@ import { uploadCsvFile } from '../api';
 import { ImportJobSummary } from '../types';
 
 interface UploadItemState {
+  localId: string;
   filename: string;
   progress: number;
   status: 'uploading' | 'queued' | 'error';
@@ -23,9 +24,14 @@ export function UploadDropzone({ apiKey, onUploaded }: UploadDropzoneProps) {
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
 
-    const files = Array.from(fileList);
-    const initialStates: UploadItemState[] = files.map((f) => ({
-      filename: f.name,
+    const entries = Array.from(fileList).map((file) => ({
+      localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      file,
+    }));
+
+    const initialStates: UploadItemState[] = entries.map(({ localId, file }) => ({
+      localId,
+      filename: file.name,
       progress: 0,
       status: 'uploading',
     }));
@@ -34,21 +40,19 @@ export function UploadDropzone({ apiKey, onUploaded }: UploadDropzoneProps) {
 
     // Upload selected files concurrently to demonstrate multi-file ingestion
     await Promise.all(
-      files.map(async (file) => {
+      entries.map(async ({ localId, file }) => {
         try {
           const job = await uploadCsvFile(apiKey, file, (percent) => {
             setUploads((prev) =>
               prev.map((item) =>
-                item.filename === file.name && item.status === 'uploading'
-                  ? { ...item, progress: percent }
-                  : item,
+                item.localId === localId ? { ...item, progress: percent } : item,
               ),
             );
           });
 
           setUploads((prev) =>
             prev.map((item) =>
-              item.filename === file.name && item.status === 'uploading'
+              item.localId === localId
                 ? {
                     ...item,
                     progress: 100,
@@ -63,9 +67,7 @@ export function UploadDropzone({ apiKey, onUploaded }: UploadDropzoneProps) {
           const msg = err instanceof Error ? err.message : 'Yükleme başarısız';
           setUploads((prev) =>
             prev.map((item) =>
-              item.filename === file.name && item.status === 'uploading'
-                ? { ...item, status: 'error', message: msg }
-                : item,
+              item.localId === localId ? { ...item, status: 'error', message: msg } : item,
             ),
           );
         }
@@ -106,7 +108,7 @@ export function UploadDropzone({ apiKey, onUploaded }: UploadDropzoneProps) {
           CSV dosyalarını buraya sürükleyin veya seçmek için tıklayın
         </p>
         <p className="mt-1 text-xs text-slate-500">
-          Tek dosyada 1 milyon satıra kadar destek · Eşzamanlı çoklu dosya yükleme · Maks. 250 MB
+          Tek dosyada 1 milyon satıra kadar destek · Virgül (,) veya noktalı virgül (;) · Eşzamanlı çoklu yükleme · Maks. 250 MB
         </p>
         <input
           ref={inputRef}
@@ -120,9 +122,9 @@ export function UploadDropzone({ apiKey, onUploaded }: UploadDropzoneProps) {
 
       {uploads.length > 0 && (
         <div className="mt-4 space-y-2">
-          {uploads.map((item, idx) => (
+          {uploads.map((item) => (
             <div
-              key={`${item.filename}-${idx}`}
+              key={item.localId}
               className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs"
             >
               <div className="flex min-w-0 items-center gap-2.5">

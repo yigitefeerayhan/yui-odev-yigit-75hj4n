@@ -17,6 +17,7 @@ export interface ImportJobSummary {
   successfulRows: number;
   failedRows: number;
   duplicateRows: number;
+  progressPercent: number;
   successRatePercent: number;
   durationMs: number | null;
   errorSummary: string | null;
