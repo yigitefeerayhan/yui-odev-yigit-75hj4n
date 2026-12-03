@@ -15,6 +15,7 @@ import {
 import {
   CanonicalColumnKey,
   resolveCsvHeaderMapping,
+  sanitizeRawCell,
   validateCustomerRow,
 } from '../../domain/validators/customer-row-validator';
 
@@ -178,7 +179,7 @@ export class CsvProcessorService {
         };
 
         for (const [colIdx, canonicalKey] of headerMapping.entries()) {
-          mappedFields[canonicalKey] = columns[colIdx] ?? '';
+          mappedFields[canonicalKey] = sanitizeRawCell(columns[colIdx]);
         }
 
         const validation = validateCustomerRow(csvLineNumber, mappedFields);

@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { determineFinalJobStatus, ImportJobStatus } from '../../src/domain/entities/import-job';
 import {
+  normalizeAndValidateEmail,
+  normalizeAndValidateName,
+  normalizeAndValidateNationalId,
   normalizeAndValidatePhone,
+  parseAndNormalizeCalendarDate,
+  parseAndNormalizeCreatedDate,
   resolveCsvHeaderMapping,
+  sanitizeRawCell,
   validateCustomerRow,
 } from '../../src/domain/validators/customer-row-validator';
 import { generateValidTckn } from '../../src/domain/validators/tckn-validator';
@@ -168,5 +174,55 @@ describe('Phone Normalization & Validation (E.164)', () => {
     expect(normalizeAndValidatePhone('0532abc4567')).toBeNull();
     expect(normalizeAndValidatePhone('++905321234567')).toBeNull();
     expect(normalizeAndValidatePhone('01234567890')).toBeNull(); // invalid TR area code starting with 01
+  });
+});
+
+describe('All-Field Normalization & Hardening (Names, TCKN, Email, Dates, NUL Bytes)', () => {
+  it('strips NUL bytes and collapses invisible/repeated spaces in names', () => {
+    expect(sanitizeRawCell('  CUST\u0000-01\u00A0 ')).toBe('CUST-01');
+    expect(normalizeAndValidateName('  Mehmet   Ali  ')).toBe('Mehmet Ali');
+    expect(normalizeAndValidateName('Çağlar-Şahin')).toBe('Çağlar-Şahin');
+    expect(normalizeAndValidateName('A')).toBeNull();
+    expect(normalizeAndValidateName('Ahmet123')).toBeNull();
+  });
+
+  it('normalizes spaced or hyphenated valid TCKN and rejects non-digit garbage', () => {
+    const valid = generateValidTckn(246_813_579);
+    const spaced = `${valid.slice(0, 3)} ${valid.slice(3, 6)} ${valid.slice(6, 9)} ${valid.slice(9)}`;
+    const hyphenated = `${valid.slice(0, 3)}-${valid.slice(3, 6)}-${valid.slice(6)}`;
+
+    expect(normalizeAndValidateNationalId(spaced)).toBe(valid);
+    expect(normalizeAndValidateNationalId(hyphenated)).toBe(valid);
+    expect(normalizeAndValidateNationalId(`${valid}X`)).toBeNull();
+  });
+
+  it('enforces strict email rules (rejects double dots, Turkish İ, 1-char TLD, >64 local part)', () => {
+    expect(normalizeAndValidateEmail('  Ali.Veli+tag@Example.COM.TR ')).toBe(
+      'ali.veli+tag@example.com.tr',
+    );
+    expect(normalizeAndValidateEmail('ali..veli@test.com')).toBeNull();
+    expect(normalizeAndValidateEmail('.ali@test.com')).toBeNull();
+    expect(normalizeAndValidateEmail('ali.@test.com')).toBeNull();
+    expect(normalizeAndValidateEmail('ali@test.c')).toBeNull();
+    expect(normalizeAndValidateEmail('ALİ@test.com')).toBeNull();
+    expect(normalizeAndValidateEmail(`${'a'.repeat(65)}@test.com`)).toBeNull();
+  });
+
+  it('normalizes ISO and Turkish/European calendar & timestamp dates while rejecting fake dates', () => {
+    expect(parseAndNormalizeCalendarDate('1993-06-15')?.isoYmd).toBe('1993-06-15');
+    expect(parseAndNormalizeCalendarDate('15.06.1993')?.isoYmd).toBe('1993-06-15');
+    expect(parseAndNormalizeCalendarDate('15/06/1993')?.isoYmd).toBe('1993-06-15');
+    expect(parseAndNormalizeCalendarDate('1993/06/15')?.isoYmd).toBe('1993-06-15');
+    expect(parseAndNormalizeCalendarDate('31.02.1993')).toBeNull();
+    expect(parseAndNormalizeCalendarDate('29.02.2023')).toBeNull(); // non-leap year
+    expect(parseAndNormalizeCalendarDate('29.02.2024')?.isoYmd).toBe('2024-02-29'); // leap year
+
+    expect(parseAndNormalizeCreatedDate('15.06.2024 14:30:45')?.toISOString()).toBe(
+      '2024-06-15T14:30:45.000Z',
+    );
+    expect(parseAndNormalizeCreatedDate('15/06/2024 09:15')?.toISOString()).toBe(
+      '2024-06-15T09:15:00.000Z',
+    );
+    expect(parseAndNormalizeCreatedDate('15.06.2024 25:00:00')).toBeNull();
   });
 });

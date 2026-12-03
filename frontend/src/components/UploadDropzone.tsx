@@ -30,14 +30,14 @@ interface UploadDropzoneProps {
 const COLUMN_SPECS = [
   { name: 'Customer ID', rule: 'Zorunlu · Benzersiz · Maks. 64 karakter' },
   { name: 'First Name / Last Name', rule: 'Zorunlu · 2–100 karakter · Türkçe harfler destekli' },
-  { name: 'National ID', rule: 'Zorunlu · Benzersiz · 11 hane gerçek TCKN (mod 10)' },
-  { name: 'Email', rule: 'Zorunlu · Benzersiz · Küçük harfe normalize edilir' },
+  { name: 'National ID', rule: 'Zorunlu · Benzersiz · 11 hane TCKN mod 10 (boşluk/tire temizlenir)' },
+  { name: 'Email', rule: 'Zorunlu · Benzersiz · RFC uyumlu · Küçük harfe normalize edilir' },
   {
     name: 'Phone',
     rule: 'Zorunlu · +90, 05xx, 5xx, 0212, 0090 veya uluslararası → E.164 (+90…)',
   },
-  { name: 'Birth Date', rule: 'Zorunlu · YYYY-MM-DD geçerli takvim tarihi (≥ 1900)' },
-  { name: 'Created Date', rule: 'Zorunlu · ISO-8601 · Birth Date sonrası olmalı' },
+  { name: 'Birth Date', rule: 'Zorunlu · YYYY-MM-DD, DD.MM.YYYY veya DD/MM/YYYY (≥ 1900)' },
+  { name: 'Created Date', rule: 'Zorunlu · ISO-8601 veya DD.MM.YYYY HH:mm · Birth Date sonrası' },
 ];
 
 export function UploadDropzone({ apiKey, onUploaded, onNotify }: UploadDropzoneProps) {

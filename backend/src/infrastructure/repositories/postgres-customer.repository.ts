@@ -26,10 +26,15 @@ interface CustomerDbRow {
 const MAX_DEADLOCK_RETRIES = 3;
 
 function mapCustomerRow(row: CustomerDbRow): Customer {
-  const birthDate =
-    row.birth_date instanceof Date
-      ? row.birth_date.toISOString().slice(0, 10)
-      : String(row.birth_date).slice(0, 10);
+  let birthDate: string;
+  if (row.birth_date instanceof Date) {
+    const y = String(row.birth_date.getFullYear()).padStart(4, '0');
+    const m = String(row.birth_date.getMonth() + 1).padStart(2, '0');
+    const d = String(row.birth_date.getDate()).padStart(2, '0');
+    birthDate = `${y}-${m}-${d}`;
+  } else {
+    birthDate = String(row.birth_date).slice(0, 10);
+  }
 
   return {
     id: Number(row.id),

@@ -250,5 +250,77 @@ describe.skipIf(!dbAvailable)('Customer CSV Import API (Integration)', () => {
         [validTckn, jobId],
       ),
     ).rejects.toMatchObject({ code: '23514' });
+
+    // Untrimmed customer_id or birth_date < 1900 must be rejected
+    await expect(
+      pool.query(
+        `INSERT INTO customers (customer_id, first_name, last_name, national_id, email, phone, birth_date, created_date, source_job_id)
+         VALUES (' CHK-4 ', 'Ali', 'Veli', $1, 'ali4@test.com', '+905321234567', '1990-01-01', '2024-01-01T00:00:00Z', $2)`,
+        [validTckn, jobId],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+
+    await expect(
+      pool.query(
+        `INSERT INTO customers (customer_id, first_name, last_name, national_id, email, phone, birth_date, created_date, source_job_id)
+         VALUES ('CHK-5', 'Ali', 'Veli', $1, 'ali5@test.com', '+905321234567', '1850-01-01', '2024-01-01T00:00:00Z', $2)`,
+        [validTckn, jobId],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+
+    // import_jobs count consistency constraint (successful + failed + duplicate <= processed)
+    await expect(
+      pool.query(
+        `UPDATE import_jobs SET processed_rows = 5, successful_rows = 10 WHERE id = $1`,
+        [jobId],
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('cleanly normalizes messy real-world Turkish CSV data (DD.MM.YYYY, spaced TCKN, multi-space names, NUL bytes) without DB failures', async () => {
+    const t1 = generateValidTckn(777_111_222);
+    const spacedT1 = `${t1.slice(0, 3)} ${t1.slice(3, 6)} ${t1.slice(6, 9)} ${t1.slice(9)}`;
+    const t2 = generateValidTckn(777_111_223);
+
+    const messyCsv = [
+      'Customer ID;First Name;Last Name;National ID;Email;Phone;Birth Date;Created Date',
+      ` MESSY-1 ;  Mehmet   Ali ;  Öztürk ; ${spacedT1} ; MEHMET.Ali@Test.COM ; 0(532) 123-45.67 ; 15.06.1992 ; 20.04.2024 14:30:00 `,
+      `MESSY-2;Ayşe;Kara;${t2};ayse@test.com;0212 345 67 89;29/02/1996;10/05/2024 09:15`,
+      `MESSY\u0000-BAD;Bozuk\u0000;Satır;00000000000;bad..mail@test.c;0000000000;31.02.1995;20.04.2024 25:99`,
+    ].join('\n');
+
+    const uploadRes = await request(ctx.app)
+      .post('/api/v1/imports')
+      .set('X-API-Key', API_KEY)
+      .attach('file', Buffer.from(messyCsv, 'utf8'), {
+        filename: 'messy_turkish_excel.csv',
+        contentType: 'text/csv',
+      });
+
+    expect(uploadRes.status).toBe(202);
+    const job = await waitForJobTerminalStatus(ctx.app, uploadRes.body.data.id);
+
+    expect(job.status).toBe('PARTIALLY_COMPLETED');
+    expect(job.successfulRows).toBe(2);
+    expect(job.failedRows).toBe(1);
+
+    const customersRes = await request(ctx.app)
+      .get(`/api/v1/customers?jobId=${job.id}`)
+      .set('X-API-Key', API_KEY);
+    const byId = new Map<string, { firstName: string; nationalId: string; email: string; phone: string; birthDate: string }>(
+      customersRes.body.data.items.map((c: { customerId: string; firstName: string; nationalId: string; email: string; phone: string; birthDate: string }) => [c.customerId, c]),
+    );
+
+    expect(byId.get('MESSY-1')).toMatchObject({
+      firstName: 'Mehmet Ali',
+      nationalId: t1,
+      email: 'mehmet.ali@test.com',
+      phone: '+905321234567',
+      birthDate: '1992-06-15',
+    });
+    expect(byId.get('MESSY-2')).toMatchObject({
+      phone: '+902123456789',
+      birthDate: '1996-02-29',
+    });
   });
 });
